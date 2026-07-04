@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simulator — Disk Scheduling Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/simulation.css') }}">
+  <!-- Chart.js CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+
+<!-- ── Loading Overlay ──────────────────────────────────── -->
+<div id="loading-overlay">
+  <div class="spinner"></div>
+  <div class="loading-text">Computing seek sequence…</div>
+</div>
+
+<!-- ── Toast Container ──────────────────────────────────── -->
+<div id="toast-container"></div>
+
+<!-- ══════════════════════════════════════════════════════
+     MAIN WRAPPER
+══════════════════════════════════════════════════════ -->
+<div class="sim-wrapper">
+
+  <!-- Top Bar -->
+  <header class="sim-topbar">
+    <div class="sim-logo">
+      <div class="dot"></div>
+      DiskSim
+    </div>
+    <div class="topbar-actions">
+      <a href="{{ url_for('index') }}" style="color:var(--text-muted);font-size:0.82rem;">← Landing Page</a>
+    </div>
+  </header>
+
+  <!-- ── SIDEBAR ─────────────────────────────────────────── -->
+  <aside class="sim-sidebar">
+
+    <div>
+      <div class="panel-title">Algorithm</div>
+      <div class="form-group">
+        <select class="form-select" id="algo-select">
+          <option value="FCFS">FCFS — First Come First Serve</option>
+          <option value="SSTF">SSTF — Shortest Seek Time First</option>
+          <option value="SCAN">SCAN — Elevator Algorithm</option>
+          <option value="C-SCAN">C-SCAN — Circular SCAN</option>
+          <option value="LOOK">LOOK Algorithm</option>
+          <option value="C-LOOK">C-LOOK — Circular LOOK</option>
+        </select>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel-title">Request Queue</div>
+      <div class="form-group">
+        <textarea class="form-textarea" id="requests-input"
+          placeholder="e.g. 98 183 37 122 14 124 65 67"
+          rows="3"></textarea>
+        <div class="form-hint">Space-separated track numbers</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel-title">Head Position</div>
+      <div class="form-group">
+        <input class="form-input" id="head-input" type="number" min="0" placeholder="e.g. 53">
+      </div>
+    </div>
+
+    <div>
+      <div class="panel-title">Disk Size (Tracks)</div>
+      <div class="form-group">
+        <input class="form-input" id="disk-size-input" type="number" min="1" placeholder="200" value="200">
+        <div class="form-hint">Tracks 0 to N−1</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel-title">Initial Direction</div>
+      <div class="direction-group">
+        <button class="dir-btn active" data-dir="right">↑ Right / Up</button>
+        <button class="dir-btn" data-dir="left">↓ Left / Down</button>
+      </div>
+      <div class="form-hint" style="margin-top:6px">Used by SCAN, C-SCAN, LOOK, C-LOOK</div>
+    </div>
+
+    <!-- Error Banner -->
+    <div class="error-banner" id="error-banner"></div>
+
+    <hr class="sidebar-divider">
+
+    <!-- Primary Actions -->
+    <div class="btn-grid">
+      <button class="btn btn-run" id="btn-run">▶ Run Simulation</button>
+      <button class="btn btn-compare" id="btn-compare">⇄ Compare All</button>
+      <button class="btn btn-outline" id="btn-random">⚄ Random</button>
+      <button class="btn btn-danger-outline" id="btn-clear">✕ Clear</button>
+    </div>
+
+    <hr class="sidebar-divider">
+
+    <!-- Playback Controls -->
+    <div class="panel-title">Playback</div>
+    <div class="btn-grid">
+      <button class="btn btn-outline" id="btn-step-back" disabled>← Back</button>
+      <button class="btn btn-outline" id="btn-step-fwd" disabled>Next →</button>
+      <button class="btn btn-outline" id="btn-play" disabled>⏵ Play</button>
+      <button class="btn btn-outline" id="btn-pause" disabled style="display:none">⏸ Pause</button>
+      <button class="btn btn-outline" id="btn-reset-sim" disabled style="grid-column:1/-1">↺ Reset</button>
+    </div>
+
+    <!-- Speed Slider -->
+    <div style="display:flex;align-items:center;gap:10px;margin-top:4px">
+      <span class="speed-label">Speed</span>
+      <input type="range" class="speed-range" id="speed-range" min="1" max="10" value="5">
+      <span class="speed-label" id="speed-label">5×</span>
+    </div>
+
+  </aside>
+
+  <!-- ── MAIN CONTENT ─────────────────────────────────────── -->
+  <main class="sim-main">
+
+    <!-- Tabs -->
+    <div class="sim-tabs">
+      <div class="sim-tab active" data-tab="viz">Visualization</div>
+      <div class="sim-tab" data-tab="stats">Statistics</div>
+      <div class="sim-tab" data-tab="compare">Comparison</div>
+      <div class="sim-tab" data-tab="history">History</div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════
+         VISUALIZATION TAB
+    ══════════════════════════════════════════════════ -->
+    <div class="tab-panel active" id="panel-viz">
+      <div class="viz-panel">
+
+        <!-- Disk canvas -->
+        <div class="disk-viz-card">
+          <div class="disk-viz-header">
+            <span class="disk-viz-title">Disk Head Movement</span>
+            <span id="viz-algo-badge" style="font-family:var(--font-mono);font-size:0.75rem;color:var(--text-muted)">No simulation yet</span>
+          </div>
+          <canvas id="diskCanvas"></canvas>
+        </div>
+
+        <!-- Step info row -->
+        <div class="step-info-row">
+          <div class="step-info-card">
+            <div class="step-info-label">Step</div>
+            <div class="step-info-value" id="info-step">—</div>
+          </div>
+          <div class="step-info-card highlight">
+            <div class="step-info-label">From Track</div>
+            <div class="step-info-value" id="info-from">—</div>
+          </div>
+          <div class="step-info-card highlight">
+            <div class="step-info-label">To Track</div>
+            <div class="step-info-value" id="info-to">—</div>
+          </div>
+          <div class="step-info-card">
+            <div class="step-info-label">Distance</div>
+            <div class="step-info-value" id="info-dist">—</div>
+          </div>
+          <div class="step-info-card">
+            <div class="step-info-label">Total Moved</div>
+            <div class="step-info-value" id="info-total">—</div>
+          </div>
+          <div class="step-info-card">
+            <div class="step-info-label">Pending</div>
+            <div class="step-info-value" id="info-pending">—</div>
+          </div>
+          <div class="step-info-card">
+            <div class="step-info-label">Completed</div>
+            <div class="step-info-value" id="info-completed">—</div>
+          </div>
+          <div class="step-info-card">
+            <div class="step-info-label">Next Track</div>
+            <div class="step-info-value" id="info-next">—</div>
+          </div>
+        </div>
+
+        <!-- Seek sequence chips -->
+        <div class="seek-seq-card">
+          <div class="seek-seq-label">Seek Sequence</div>
+          <div class="seek-seq-track" id="seek-seq-track">
+            <span style="color:var(--text-muted);font-size:0.82rem">Run a simulation to see the seek sequence.</span>
+          </div>
+        </div>
+
+        <!-- Step log -->
+        <div class="step-log-card">
+          <div class="step-log-header">
+            Step Log &nbsp;|&nbsp;
+            <span style="color:var(--text)">Step</span> &nbsp;
+            <span style="color:var(--accent)">From</span> &nbsp;
+            <span style="color:var(--text)">To</span> &nbsp;
+            <span style="color:var(--success)">+Distance</span> &nbsp;
+            <span style="color:var(--text-muted)">Cumulative</span>
+          </div>
+          <div class="step-log-body" id="step-log-body">
+            <div class="empty-state" style="padding:20px">No steps yet.</div>
+          </div>
+        </div>
+
+        <!-- Charts row: seek path + progress pie -->
+        <div style="display:grid;grid-template-columns:2fr 1fr;gap:16px">
+          <div class="chart-card">
+            <div class="chart-card-title">Head Movement Path</div>
+            <div style="height:200px"><canvas id="seekPathChart"></canvas></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-card-title">Requests Status</div>
+            <div style="height:200px"><canvas id="progressPie"></canvas></div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════
+         STATISTICS TAB
+    ══════════════════════════════════════════════════ -->
+    <div class="tab-panel" id="panel-stats">
+      <div class="stats-panel">
+        <div class="stat-card">
+          <div class="stat-card-label">Algorithm</div>
+          <div class="stat-card-value" id="stat-algo">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-label">Disk Size</div>
+          <div class="stat-card-value" id="stat-disksize">—</div>
+          <div class="stat-card-sub">total tracks</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-label">Initial Head</div>
+          <div class="stat-card-value" id="stat-head">—</div>
+          <div class="stat-card-sub">starting position</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-label">Total Requests</div>
+          <div class="stat-card-value" id="stat-requests">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-label">Seek Operations</div>
+          <div class="stat-card-value" id="stat-operations">—</div>
+        </div>
+        <div class="stat-card success">
+          <div class="stat-card-label">Total Head Movement</div>
+          <div class="stat-card-value" id="stat-movement">—</div>
+          <div class="stat-card-sub">track cylinders</div>
+        </div>
+        <div class="stat-card warn">
+          <div class="stat-card-label">Average Seek Length</div>
+          <div class="stat-card-value" id="stat-avg">—</div>
+          <div class="stat-card-sub">tracks per request</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-label">Execution Time</div>
+          <div class="stat-card-value" id="stat-time">—</div>
+          <div class="stat-card-sub">algorithm compute time</div>
+        </div>
+        <div class="stat-card full">
+          <div class="stat-card-label">Seek Sequence</div>
+          <div class="seq-full" id="stat-seek-seq">Run a simulation to view the full seek sequence.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════
+         COMPARISON TAB
+    ══════════════════════════════════════════════════ -->
+    <div class="tab-panel" id="panel-compare">
+      <div class="compare-panel">
+
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div>
+            <div style="font-size:0.85rem;font-weight:700">Algorithm Comparison</div>
+            <div style="font-size:0.78rem;color:var(--text-muted)">Best algorithm: <strong id="compare-best" style="color:var(--success)">—</strong></div>
+          </div>
+          <button class="btn btn-compare" onclick="runComparison()" style="padding:9px 18px">⇄ Run All Algorithms</button>
+        </div>
+
+        <!-- Table -->
+        <div class="compare-table-wrap">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th>Algorithm</th>
+                <th>Total Head Movement</th>
+                <th>Avg Seek Length</th>
+                <th>Execution Time</th>
+              </tr>
+            </thead>
+            <tbody id="compare-tbody">
+              <tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:32px">Click "Run All Algorithms" or "Compare All" to populate this table.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Charts -->
+        <div class="compare-charts">
+          <div class="chart-card">
+            <div class="chart-card-title">Total Head Movement</div>
+            <div style="height:220px"><canvas id="compareMovementChart"></canvas></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-card-title">Average Seek Length</div>
+            <div style="height:220px"><canvas id="compareAvgChart"></canvas></div>
+          </div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-card-title">Seek Paths — All Algorithms</div>
+          <div style="height:260px"><canvas id="comparePathChart"></canvas></div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════
+         HISTORY TAB
+    ══════════════════════════════════════════════════ -->
+    <div class="tab-panel" id="panel-history">
+      <div class="history-panel">
+
+        <div class="history-header">
+          <div>
+            <div style="font-size:0.85rem;font-weight:700">Simulation History</div>
+            <div style="font-size:0.78rem;color:var(--text-muted)">
+              <span id="history-count">—</span> records stored
+            </div>
+          </div>
+          <button class="btn btn-danger-outline" id="btn-clear-history" style="padding:8px 14px;font-size:0.8rem">✕ Clear All</button>
+        </div>
+
+        <div class="history-list" id="history-list">
+          <div class="empty-state">
+            <div class="empty-icon">📋</div>
+            Click the History tab to load records.
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/simulation.js') }}"></script>
+</body>
+</html>
